@@ -103,6 +103,11 @@ def _create_argparser() -> argparse.ArgumentParser:
         help="Start minimized to tray, without capturing",
     )
     parser.add_argument(
+        "--translate",
+        action="store_true",
+        help="Start a translation capture (OCR + translation)",
+    )
+    parser.add_argument(
         "--screenshot-handler",
         action="store",
         choices=[h.name.lower() for h in ScreenshotHandler],

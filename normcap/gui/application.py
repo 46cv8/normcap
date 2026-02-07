@@ -1,5 +1,6 @@
 """Start main application logic."""
 
+import enum
 import json
 import logging
 import os
@@ -9,7 +10,7 @@ from typing import Any, TypeAlias
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from normcap import app_id, clipboard, notification, screenshot
+from normcap import app_id, clipboard, notification, screenshot, translation
 from normcap.detection import detector, ocr
 from normcap.detection.models import DetectionMode, DetectionResult
 from normcap.gui import (
@@ -23,11 +24,13 @@ from normcap.gui.dbus_application_service import DBusApplicationService
 from normcap.gui.language_manager import LanguageManager
 from normcap.gui.settings import Settings
 from normcap.gui.socket_server import SocketServer
+from normcap.gui.translation_overlay import OverlayContent, TranslationOverlay
 from normcap.gui.tray import SystemTray
 from normcap.gui.update_check import UpdateChecker
 from normcap.gui.window import Window
 from normcap.notification.models import ACTION_NAME_NOTIFICATION_CLICKED
 from normcap.system import info
+from normcap.system.hotkey import GlobalHotkeyManager, HotkeyConfig
 from normcap.system.models import Rect, Screen
 
 logger = logging.getLogger(__name__)
@@ -44,6 +47,11 @@ class Communicate(QtCore.QObject):
     on_region_selected = QtCore.Signal(Rect, int)
     on_action_finished = QtCore.Signal()
     on_windows_closed = QtCore.Signal()
+
+
+class CaptureMode(enum.Enum):
+    OCR = "ocr"
+    TRANSLATE = "translate"
 
 
 class NormcapApp(QtWidgets.QApplication):
@@ -67,6 +75,9 @@ class NormcapApp(QtWidgets.QApplication):
         self.setDesktopFileName(f"{app_id}")
 
         self.com = Communicate(parent=self)
+        self._capture_mode = CaptureMode.OCR
+        self._translation_overlay: TranslationOverlay | None = None
+        self._global_hotkey: GlobalHotkeyManager | None = None
 
         # Create DBus Service to listen for notification actions and activations
         self.dbus_service = (
@@ -89,13 +100,21 @@ class NormcapApp(QtWidgets.QApplication):
             return
 
         # Ensure that only a single instance of NormCap is running.
-        self._socket_server = SocketServer()
+        socket_message = "translate" if args.get("translate", False) else "capture"
+        self._socket_server = SocketServer(message=socket_message)
         if not self._socket_server.is_first_instance:
             self.com.on_exit_application.emit(0)
             return
 
         self._socket_server.com.on_capture_message.connect(
-            lambda: self._show_windows(delay_screenshot=True)
+            lambda: self._show_windows(
+                delay_screenshot=True, capture_mode=CaptureMode.OCR
+            )
+        )
+        self._socket_server.com.on_translate_message.connect(
+            lambda: self._show_windows(
+                delay_screenshot=True, capture_mode=CaptureMode.TRANSLATE
+            )
         )
 
         # Init settings
@@ -127,7 +146,14 @@ class NormcapApp(QtWidgets.QApplication):
 
         # Show main UI
         if not args.get("background_mode", False):
-            self._show_windows(delay_screenshot=delay_screenshot)
+            initial_capture_mode = (
+                CaptureMode.TRANSLATE
+                if args.get("translate", False)
+                else CaptureMode.OCR
+            )
+            self._show_windows(
+                delay_screenshot=delay_screenshot, capture_mode=initial_capture_mode
+            )
 
         # Show system tray
         self.tray = SystemTray(
@@ -140,7 +166,14 @@ class NormcapApp(QtWidgets.QApplication):
             lambda: self.com.on_exit_application.emit(0)
         )
         self.tray.com.on_menu_capture_clicked.connect(
-            lambda: self._show_windows(delay_screenshot=True)
+            lambda: self._show_windows(
+                delay_screenshot=True, capture_mode=CaptureMode.OCR
+            )
+        )
+        self.tray.com.on_menu_translate_clicked.connect(
+            lambda: self._show_windows(
+                delay_screenshot=True, capture_mode=CaptureMode.TRANSLATE
+            )
         )
         self.settings.com.on_value_changed.connect(self.tray.apply_setting_change)
         self.tray.show()
@@ -236,12 +269,15 @@ class NormcapApp(QtWidgets.QApplication):
         window.set_fullscreen()
         self.windows[index] = window
 
-    def _show_windows(self, delay_screenshot: bool) -> None:
+    def _show_windows(
+        self, delay_screenshot: bool, capture_mode: CaptureMode
+    ) -> None:
         """Initialize child windows with method depending on system."""
         if self.windows:
             logger.debug("Capture window(s) already open. Doing nothing.")
             return
 
+        self._capture_mode = capture_mode
         screenshots = self._take_screenshots(delay=delay_screenshot)
 
         for idx, image in enumerate(screenshots):
@@ -307,14 +343,21 @@ class NormcapApp(QtWidgets.QApplication):
 
     @QtCore.Slot()
     def _start_processing(self, rect: Rect, screen_idx: int) -> None:
+        capture_mode = self._capture_mode
+        self._capture_mode = CaptureMode.OCR
         self._close_windows()
 
         QtCore.QTimer.singleShot(
-            20, lambda: self._run_detection(rect=rect, screen_idx=screen_idx)
+            20,
+            lambda: self._run_detection(
+                rect=rect, screen_idx=screen_idx, capture_mode=capture_mode
+            ),
         )
 
     @QtCore.Slot()
-    def _run_detection(self, rect: Rect, screen_idx: int) -> None:
+    def _run_detection(
+        self, rect: Rect, screen_idx: int, capture_mode: CaptureMode
+    ) -> None:
         """Crop screenshot, perform content recognition on it and process result."""
         cropped_screenshot = utils.crop_image(
             image=self.screens[screen_idx].screenshot, rect=rect
@@ -335,11 +378,14 @@ class NormcapApp(QtWidgets.QApplication):
             is_briefcase_package=info.is_briefcase_package()
         )
 
-        detection_mode = DetectionMode(0)
-        if bool(self.settings.value("detect-codes", type=bool)):
-            detection_mode |= DetectionMode.CODES
-        if bool(self.settings.value("detect-text", type=bool)):
-            detection_mode |= DetectionMode.TESSERACT
+        if capture_mode == CaptureMode.TRANSLATE:
+            detection_mode = DetectionMode.TESSERACT
+        else:
+            detection_mode = DetectionMode(0)
+            if bool(self.settings.value("detect-codes", type=bool)):
+                detection_mode |= DetectionMode.CODES
+            if bool(self.settings.value("detect-text", type=bool)):
+                detection_mode |= DetectionMode.TESSERACT
 
         results = detector.detect(
             image=cropped_screenshot,
@@ -351,6 +397,12 @@ class NormcapApp(QtWidgets.QApplication):
         )
 
         result_text = os.linesep.join(r.text for r in results)
+
+        if capture_mode == CaptureMode.TRANSLATE:
+            self._handle_translation_result(
+                result_text=result_text, rect=rect, screen_idx=screen_idx
+            )
+            return
 
         if result_text and self.cli_mode:
             self._print_to_stdout_and_exit(text=result_text)
@@ -364,6 +416,97 @@ class NormcapApp(QtWidgets.QApplication):
 
         self._minimize_to_tray_or_exit(delay=self._EXIT_DELAY_SECONDS)
         self.tray.show_completion_icon()
+
+    def _handle_translation_result(
+        self, result_text: str, rect: Rect, screen_idx: int
+    ) -> None:
+        if not result_text:
+            logger.warning("Nothing detected on selected region.")
+            self._minimize_to_tray_or_exit(delay=0)
+            return
+
+        source_language = str(self.settings.value("translate-source", type=str))
+        target_language = str(self.settings.value("translate-target", type=str))
+
+        try:
+            translated_text = translation.translate_text(
+                translation.TranslationRequest(
+                    text=result_text,
+                    source_language=source_language,
+                    target_language=target_language,
+                )
+            )
+        except translation.TranslationError as exc:
+            logger.error("Translation failed: %s", exc)
+            translated_text = str(exc)
+
+        combined_text = (
+            f"{result_text}{os.linesep}{os.linesep}{translated_text}"
+            if translated_text
+            else result_text
+        )
+        self._copy_to_clipboard(text=combined_text)
+
+        selection_rect = self._selection_rect_for_screen(
+            rect=rect, screen_idx=screen_idx
+        )
+        self._show_translation_overlay(
+            screen_idx=screen_idx,
+            selection_rect=selection_rect,
+            original_text=result_text,
+            translated_text=translated_text or "",
+        )
+
+        self.tray.show_completion_icon()
+
+    def _selection_rect_for_screen(self, rect: Rect, screen_idx: int) -> Rect:
+        screen = self.screens[screen_idx]
+        if not screen.screenshot or screen.width == 0:
+            return Rect(
+                left=rect.left + screen.left,
+                top=rect.top + screen.top,
+                right=rect.right + screen.left,
+                bottom=rect.bottom + screen.top,
+            )
+
+        scale_factor = screen.screenshot.width() / screen.width
+        if scale_factor <= 0:
+            scale_factor = 1
+
+        logical_rect = rect.scale(1 / scale_factor)
+        return Rect(
+            left=logical_rect.left + screen.left,
+            top=logical_rect.top + screen.top,
+            right=logical_rect.right + screen.left,
+            bottom=logical_rect.bottom + screen.top,
+        )
+
+    def _show_translation_overlay(
+        self,
+        screen_idx: int,
+        selection_rect: Rect,
+        original_text: str,
+        translated_text: str,
+    ) -> None:
+        if self._translation_overlay:
+            self._translation_overlay.close()
+
+        overlay = TranslationOverlay(
+            screen=self.screens[screen_idx],
+            selection_rect=selection_rect,
+            content=OverlayContent(
+                original_text=original_text,
+                translated_text=translated_text,
+            ),
+            color=str(self.settings.value("color")),
+        )
+        overlay.closed.connect(self._on_translation_overlay_closed)
+        overlay.show()
+        self._translation_overlay = overlay
+
+    def _on_translation_overlay_closed(self) -> None:
+        self._translation_overlay = None
+        self._minimize_to_tray_or_exit(delay=0)
 
     def _copy_to_clipboard(self, text: str) -> None:
         """Copy results to clipboard."""
@@ -438,6 +581,22 @@ class NormcapApp(QtWidgets.QApplication):
         """
         self._add_update_checker()
         self._update_installed_languages()
+        self._setup_translation_hotkey()
+
+    def _setup_translation_hotkey(self) -> None:
+        hotkey_sequence = str(self.settings.value("translate-hotkey", type=str))
+        if not hotkey_sequence:
+            return
+
+        self._global_hotkey = GlobalHotkeyManager(
+            HotkeyConfig(sequence=hotkey_sequence)
+        )
+        if self._global_hotkey.start():
+            self._global_hotkey.triggered.connect(
+                lambda: self._show_windows(
+                    delay_screenshot=True, capture_mode=CaptureMode.TRANSLATE
+                )
+            )
 
     def _update_installed_languages(self) -> None:
         self.installed_languages = ocr.tesseract.get_languages(
@@ -450,6 +609,9 @@ class NormcapApp(QtWidgets.QApplication):
             ),
         )
         self._sanitize_language_setting()
+        for window in self.windows.values():
+            if window.menu_button is not None:
+                window.menu_button.installed_languages = self.installed_languages
 
     @QtCore.Slot()
     def _open_language_manager(self) -> None:
@@ -496,6 +658,9 @@ class NormcapApp(QtWidgets.QApplication):
 
         if hasattr(self, "_socket_server"):
             self._socket_server.close()
+
+        if self._global_hotkey:
+            self._global_hotkey.stop()
 
         logger.info("Exit normcap")
         logger.debug("Debug images in %s%snormcap", utils.tempfile.gettempdir(), os.sep)

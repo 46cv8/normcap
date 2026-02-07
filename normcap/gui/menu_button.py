@@ -183,6 +183,14 @@ class MenuButton(QtWidgets.QToolButton):
             self.settings.setValue("language", languages)
             return
 
+        if group_name == "translate_source_group":
+            self.settings.setValue("translate-source", action_name)
+            return
+
+        if group_name == "translate_target_group":
+            self.settings.setValue("translate-target", action_name)
+            return
+
     @QtCore.Slot()
     def populate_menu_entries(self) -> None:
         menu = self.menu()
@@ -204,6 +212,10 @@ class MenuButton(QtWidgets.QToolButton):
         # L10N: Section title in Main Menu
         self._add_title(menu, _("Languages"))
         self._add_languages_section(menu)
+        menu.addSeparator()
+        # L10N: Section title in Main Menu
+        self._add_title(menu, _("Translation"))
+        self._add_translation_section(menu)
         menu.addSeparator()
         # L10N: Section title in Main Menu
         self._add_title(menu, _("Application"))
@@ -348,6 +360,42 @@ class MenuButton(QtWidgets.QToolButton):
             action.setObjectName("show_help_languages")
 
         menu.addAction(action)
+
+    def _add_translation_section(self, menu: QtWidgets.QMenu) -> None:
+        from_menu = QtWidgets.QMenu(_("Translate from"), menu)
+        to_menu = QtWidgets.QMenu(_("Translate to"), menu)
+
+        translate_languages = [
+            ("en", _("English")),
+            ("ja", _("Japanese")),
+        ]
+
+        from_group = QtGui.QActionGroup(from_menu)
+        from_group.setObjectName("translate_source_group")
+        from_group.setExclusive(True)
+        current_source = str(self.settings.value("translate-source", type=str))
+
+        for code, label in translate_languages:
+            action = QtGui.QAction(label, from_group)
+            action.setObjectName(code)
+            action.setCheckable(True)
+            action.setChecked(code == current_source)
+            from_menu.addAction(action)
+
+        to_group = QtGui.QActionGroup(to_menu)
+        to_group.setObjectName("translate_target_group")
+        to_group.setExclusive(True)
+        current_target = str(self.settings.value("translate-target", type=str))
+
+        for code, label in translate_languages:
+            action = QtGui.QAction(label, to_group)
+            action.setObjectName(code)
+            action.setCheckable(True)
+            action.setChecked(code == current_target)
+            to_menu.addAction(action)
+
+        menu.addMenu(from_menu)
+        menu.addMenu(to_menu)
 
     def _add_application_section(self, menu: QtWidgets.QMenu) -> None:
         submenu = QtWidgets.QMenu(menu)

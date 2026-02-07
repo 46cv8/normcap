@@ -12,6 +12,7 @@ class Communicate(QtCore.QObject):
     """Application's communication bus."""
 
     on_capture_message = QtCore.Signal()
+    on_translate_message = QtCore.Signal()
     on_other_instance_running = QtCore.Signal()
 
 
@@ -22,15 +23,17 @@ class SocketServer(QtCore.QObject):
     _server: QtNetwork.QLocalServer | None = None
     is_first_instance: bool
 
-    def __init__(self) -> None:
+    def __init__(self, message: str = "capture") -> None:
         super().__init__()
         self.com = Communicate()
 
-        self._out = self._connect_to_other_instance()
+        self._out = self._connect_to_other_instance(message)
         if self._out:
             # Send message to other instance
-            logger.debug("Another instance is already running. Sending capture signal.")
-            self._out.write(b"capture")
+            logger.debug(
+                "Another instance is already running. Sending '%s' signal.", message
+            )
+            self._out.write(message.encode("utf-8"))
             self._out.waitForBytesWritten(1000)
             self.is_first_instance = False
         else:
@@ -39,7 +42,9 @@ class SocketServer(QtCore.QObject):
             self.is_first_instance = True
             atexit.register(self.close)
 
-    def _connect_to_other_instance(self) -> QtNetwork.QLocalSocket | None:
+    def _connect_to_other_instance(
+        self, message: str
+    ) -> QtNetwork.QLocalSocket | None:
         """Test if connection to another NormCap instance socket can be established."""
         self._out = QtNetwork.QLocalSocket(self)
         self._out.connectToServer(self._name)
@@ -79,6 +84,8 @@ class SocketServer(QtCore.QObject):
 
         if message == "capture":
             self.com.on_capture_message.emit()
+        elif message == "translate":
+            self.com.on_translate_message.emit()
 
     def close(self) -> None:
         if self._out:

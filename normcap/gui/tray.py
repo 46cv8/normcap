@@ -29,6 +29,7 @@ class Communicate(QtCore.QObject):
 
     on_tray_clicked = QtCore.Signal()
     on_menu_capture_clicked = QtCore.Signal()
+    on_menu_translate_clicked = QtCore.Signal()
     on_menu_exit_clicked = QtCore.Signal()
 
 
@@ -75,6 +76,7 @@ class SystemTray(QtWidgets.QSystemTrayIcon):
     def _update_context_menu_entries(self) -> None:
         """Update menu entries visibility based on current settings."""
         self.capture_action.setVisible(self.keep_in_tray)
+        self.translate_action.setVisible(self.keep_in_tray)
 
     def _create_context_menu(self) -> QtWidgets.QMenu:
         """Create menu for system tray."""
@@ -86,6 +88,13 @@ class SystemTray(QtWidgets.QSystemTrayIcon):
         self.capture_action.triggered.connect(self.com.on_menu_capture_clicked.emit)
         self.capture_action.setVisible(self.keep_in_tray)
         tray_menu.addAction(self.capture_action)
+
+        # L10N: Tray menu entry
+        self.translate_action = QtGui.QAction(_("Translate"), tray_menu)
+        self.translate_action.setObjectName("translate")
+        self.translate_action.triggered.connect(self.com.on_menu_translate_clicked.emit)
+        self.translate_action.setVisible(self.keep_in_tray)
+        tray_menu.addAction(self.translate_action)
 
         # L10N: Tray menu entry for exiting NormCap completely.
         self.exit_action = QtGui.QAction(_("Exit"), tray_menu)
@@ -99,3 +108,4 @@ class SystemTray(QtWidgets.QSystemTrayIcon):
         if setting == "tray":
             self.keep_in_tray = bool(value)
             self.capture_action.setVisible(self.keep_in_tray)
+            self.translate_action.setVisible(self.keep_in_tray)
