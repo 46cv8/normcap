@@ -191,6 +191,18 @@ class MenuButton(QtWidgets.QToolButton):
             self.settings.setValue("translate-target", action_name)
             return
 
+        if group_name == "translate_hotkey_group":
+            self._prompt_translate_hotkey()
+            return
+
+        if group_name == "translate_provider_group":
+            self.settings.setValue("translate-provider", action_name)
+            return
+
+        if group_name == "deepl_key_group":
+            self._prompt_deepl_key()
+            return
+
     @QtCore.Slot()
     def populate_menu_entries(self) -> None:
         menu = self.menu()
@@ -394,8 +406,65 @@ class MenuButton(QtWidgets.QToolButton):
             action.setChecked(code == current_target)
             to_menu.addAction(action)
 
+        provider_menu = QtWidgets.QMenu(_("Provider"), menu)
+        provider_group = QtGui.QActionGroup(provider_menu)
+        provider_group.setObjectName("translate_provider_group")
+        provider_group.setExclusive(True)
+        current_provider = str(self.settings.value("translate-provider", type=str))
+        provider_options = [
+            ("local", _("Local (Argos)")),
+            ("deepl", _("DeepL (API)")),
+        ]
+        for key, label in provider_options:
+            action = QtGui.QAction(label, provider_group)
+            action.setObjectName(key)
+            action.setCheckable(True)
+            action.setChecked(key == current_provider)
+            provider_menu.addAction(action)
+
         menu.addMenu(from_menu)
         menu.addMenu(to_menu)
+        menu.addMenu(provider_menu)
+
+        hotkey_group = QtGui.QActionGroup(menu)
+        hotkey_group.setObjectName("translate_hotkey_group")
+        hotkey_action = QtGui.QAction(_("Set translate shortcut…"), hotkey_group)
+        hotkey_action.setObjectName("translate-hotkey")
+        menu.addAction(hotkey_action)
+
+        deepl_group = QtGui.QActionGroup(menu)
+        deepl_group.setObjectName("deepl_key_group")
+        deepl_action = QtGui.QAction(_("Set DeepL API key…"), deepl_group)
+        deepl_action.setObjectName("deepl-api-key")
+        menu.addAction(deepl_action)
+
+    def _prompt_translate_hotkey(self) -> None:
+        current = str(self.settings.value("translate-hotkey", type=str))
+        text, ok = QtWidgets.QInputDialog.getText(
+            self,
+            _("Translate Shortcut"),
+            _("Enter hotkey (e.g., Ctrl+Shift+Z)"),
+            QtWidgets.QLineEdit.EchoMode.Normal,
+            current,
+        )
+        if ok:
+            value = text.strip().lower().replace(" ", "")
+            if value:
+                self.settings.setValue("translate-hotkey", value)
+            else:
+                self._show_message_box(_("Hotkey cannot be empty."))
+
+    def _prompt_deepl_key(self) -> None:
+        current = str(self.settings.value("deepl-api-key", type=str))
+        text, ok = QtWidgets.QInputDialog.getText(
+            self,
+            _("DeepL API Key"),
+            _("Enter your DeepL API key"),
+            QtWidgets.QLineEdit.EchoMode.Password,
+            current,
+        )
+        if ok:
+            self.settings.setValue("deepl-api-key", text.strip())
 
     def _add_application_section(self, menu: QtWidgets.QMenu) -> None:
         submenu = QtWidgets.QMenu(menu)

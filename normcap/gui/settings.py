@@ -51,6 +51,16 @@ DEFAULT_SETTINGS = (
         nargs=None,
     ),
     Setting(
+        key="translate-provider",
+        flag="",
+        type_=str,
+        value="local",
+        help_="Set translation provider (default: local)",
+        choices=("local", "deepl"),
+        cli_arg=True,
+        nargs=None,
+    ),
+    Setting(
         key="translate-target",
         flag="",
         type_=str,
@@ -58,6 +68,16 @@ DEFAULT_SETTINGS = (
         help_="Set target language for translation (default: en)",
         choices=("en", "ja"),
         cli_arg=True,
+        nargs=None,
+    ),
+    Setting(
+        key="deepl-api-key",
+        flag="",
+        type_=str,
+        value="",
+        help_="Set DeepL API key (optional)",
+        choices=None,
+        cli_arg=False,
         nargs=None,
     ),
     Setting(

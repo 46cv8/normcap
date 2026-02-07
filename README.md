@@ -152,6 +152,41 @@ pip install normcap
 normcap
 ```
 
+## Translation (optional)
+
+NormCap can translate OCR results after capture.
+
+### Local (offline) translation with Argos Translate
+
+```bash
+pip install argostranslate
+argospm update
+argospm install translate-en_ja
+argospm install translate-ja_en
+```
+
+Start a translation capture:
+
+```bash
+normcap --translate
+```
+
+### DeepL (online) translation
+
+DeepL requires an API key. Choose the provider in **Settings → Translation → Provider**
+and add your key in **Settings → Translation → Set DeepL API key…**. Alternatively set
+`DEEPL_API_KEY` in your environment.
+
+### Translation shortcut
+
+The default translation hotkey is **Ctrl+Shift+Z** (Windows/Linux) or **Cmd+Shift+Z**
+(macOS). Change it via **Settings → Translation → Set translate shortcut…**.
+
+### OCR language packs
+
+To recognize Japanese, install the Tesseract language data (`jpn`). See the OS-specific
+installation commands in the **Use Python package** section above.
+
 ## Development
 
 Prerequisites for setting up a development environment:

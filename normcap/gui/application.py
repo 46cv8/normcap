@@ -176,6 +176,7 @@ class NormcapApp(QtWidgets.QApplication):
             )
         )
         self.settings.com.on_value_changed.connect(self.tray.apply_setting_change)
+        self.settings.com.on_value_changed.connect(self._on_setting_changed)
         self.tray.show()
 
         # Defer non-crucial init to faster be interactive
@@ -425,20 +426,7 @@ class NormcapApp(QtWidgets.QApplication):
             self._minimize_to_tray_or_exit(delay=0)
             return
 
-        source_language = str(self.settings.value("translate-source", type=str))
-        target_language = str(self.settings.value("translate-target", type=str))
-
-        try:
-            translated_text = translation.translate_text(
-                translation.TranslationRequest(
-                    text=result_text,
-                    source_language=source_language,
-                    target_language=target_language,
-                )
-            )
-        except translation.TranslationError as exc:
-            logger.error("Translation failed: %s", exc)
-            translated_text = str(exc)
+        translated_text = self._translate_text(text=result_text)
 
         combined_text = (
             f"{result_text}{os.linesep}{os.linesep}{translated_text}"
@@ -458,6 +446,31 @@ class NormcapApp(QtWidgets.QApplication):
         )
 
         self.tray.show_completion_icon()
+
+    def _translate_text(self, text: str) -> str:
+        source_language = str(self.settings.value("translate-source", type=str))
+        target_language = str(self.settings.value("translate-target", type=str))
+        provider = str(self.settings.value("translate-provider", type=str))
+        deepl_key = str(self.settings.value("deepl-api-key", type=str))
+        if not deepl_key:
+            deepl_key = os.getenv("DEEPL_API_KEY", "")
+        try:
+            provider_enum = translation.TranslationProvider(provider)
+        except ValueError:
+            provider_enum = translation.TranslationProvider.LOCAL
+        try:
+            return translation.translate_text(
+                translation.TranslationRequest(
+                    text=text,
+                    source_language=source_language,
+                    target_language=target_language,
+                ),
+                provider=provider_enum,
+                deepl_api_key=deepl_key or None,
+            )
+        except translation.TranslationError as exc:
+            logger.error("Translation failed: %s", exc)
+            return str(exc)
 
     def _selection_rect_for_screen(self, rect: Rect, screen_idx: int) -> Rect:
         screen = self.screens[screen_idx]
@@ -501,12 +514,34 @@ class NormcapApp(QtWidgets.QApplication):
             color=str(self.settings.value("color")),
         )
         overlay.closed.connect(self._on_translation_overlay_closed)
+        overlay.retranslate_requested.connect(
+            lambda text: self._handle_retranslate_requested(
+                screen_idx=screen_idx,
+                selection_rect=selection_rect,
+                original_text=text,
+            )
+        )
         overlay.show()
         self._translation_overlay = overlay
 
     def _on_translation_overlay_closed(self) -> None:
         self._translation_overlay = None
         self._minimize_to_tray_or_exit(delay=0)
+
+    def _handle_retranslate_requested(
+        self, screen_idx: int, selection_rect: Rect, original_text: str
+    ) -> None:
+        translated_text = self._translate_text(text=original_text)
+
+        combined_text = (
+            f"{original_text}{os.linesep}{os.linesep}{translated_text}"
+            if translated_text
+            else original_text
+        )
+        self._copy_to_clipboard(text=combined_text)
+
+        if self._translation_overlay:
+            self._translation_overlay.set_translated_text(translated_text or "")
 
     def _copy_to_clipboard(self, text: str) -> None:
         """Copy results to clipboard."""
@@ -585,6 +620,13 @@ class NormcapApp(QtWidgets.QApplication):
 
     def _setup_translation_hotkey(self) -> None:
         hotkey_sequence = str(self.settings.value("translate-hotkey", type=str))
+        self._register_translation_hotkey(hotkey_sequence)
+
+    def _register_translation_hotkey(self, hotkey_sequence: str) -> None:
+        if self._global_hotkey:
+            self._global_hotkey.stop()
+            self._global_hotkey = None
+
         if not hotkey_sequence:
             return
 
@@ -597,6 +639,15 @@ class NormcapApp(QtWidgets.QApplication):
                     delay_screenshot=True, capture_mode=CaptureMode.TRANSLATE
                 )
             )
+        else:
+            logger.info(
+                "Translation hotkey unavailable. Install 'pynput' or "
+                "use the tray menu or '--translate'."
+            )
+
+    def _on_setting_changed(self, key: str, value: object) -> None:
+        if key == "translate-hotkey":
+            self._register_translation_hotkey(str(value))
 
     def _update_installed_languages(self) -> None:
         self.installed_languages = ocr.tesseract.get_languages(

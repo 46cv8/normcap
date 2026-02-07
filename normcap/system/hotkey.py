@@ -57,7 +57,8 @@ class GlobalHotkeyManager(QtCore.QObject):
             self._listener = None
 
     def _emit_triggered(self) -> None:
-        QtCore.QTimer.singleShot(0, self.triggered.emit)
+        logger.info("Translation hotkey triggered.")
+        self.triggered.emit()
 
 
 def _to_pynput_hotkey(sequence: str) -> str | None:
